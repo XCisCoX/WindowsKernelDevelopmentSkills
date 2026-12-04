@@ -1,6 +1,6 @@
 ---
 name: wk-kernel-debugging
-description: Use when you must stop a running Windows kernel to inspect a driver: configure a VM target for serial-pipe or kdnet network debugging with bcdedit, disable Secure Boot, attach WinDbg or kd, break before load with sxe ld, then read device objects, stacks, pool and IRPs with !drvobj, !devobj, !irp, !irpfind and dt nt!_IRP while stepping a write dispatch.
+description: Use when you must stop a running Windows kernel to inspect a driver: configure a VM target for serial-pipe or kdnet network debugging with bcdedit, disable Secure Boot, attach WinDbg or kd, break before load with sxe ld, then read device objects, stacks, pool and IRPs with !drvobj, !devobj, !irp, !irpfind and dt nt!_IRP while stepping a write dispatch; also when a 0x7E dump has corrupted context and trap frames and the bugcheck must be caught live.
 ---
 
 # Full kernel debugging: freeze the machine, then look
@@ -660,9 +660,45 @@ channel, so no full-debug session can be active at the same time.
 | `0x50` while dumping memory | Address paged out or invalid for the current context | `.process /r /p <proc>` then retry; `!pte <addr>` |
 | `0x9F` on stop or unload | Driver unloaded with a pending IRP or power request | `!irpfind`; `!devobj` ref count; drain work in unload first |
 | Target will not boot after enabling debug | Debug port absent in firmware, or serial conflict | Boot WinRE, `bcdedit /debug off`, re-plan the transport |
+| Win7 ignores `bcdedit /set debugport 2` after reboot | The command writes a legacy override on the loader entry; Win7's loader honours the global `{dbgsettings}` object instead, and `/dbgsettings` still prints port 1 | `bcdedit /dbgsettings SERIAL DEBUGPORT:2 BAUDRATE:115200`; verify with `bcdedit /dbgsettings` |
+| Debug setting reverts after a VM power-off | BCD is a registry hive flushed lazily; a hard power-off (`vmrun stop hard`, reset button) seconds after `bcdedit` discards the write | Re-apply, then reboot the guest gracefully (`shutdown /r`) and read back before testing |
+| kd reconnects but every command times out after a VM power cycle | kd opened the VMware named pipe as a client; the VMX rebuilds the pipe server on every power-on, so kd's handle is dead even though the prompt looks alive | Kill kd, relaunch it before the VM powers on, then send `03` (Ctrl+C) to break into an already-booted target |
+| Live `lm` lists only the kernel and one module | In live kernel debug kd only knows modules whose load events it saw after attach | `.reload /n` to enumerate `PsLoadedModuleList`; after that `lm` shows everything |
 | Driver will not start on the target, error 577 | Test signing off, or Secure Boot still on | `bcdedit /set testsigning on`; `Confirm-SecureBootUEFI` must be `False` |
 | `!devobj` shows `RefCount 0` but `!object` shows handles | Handles still open in user mode | Close the client handles; the device cannot be deleted until the last handle closes |
 | `!irp` prints `Irp is not active` | The IRP completed and the pointer is stale | Re-break at entry; never cache IRP addresses across `g` |
+
+### 0x7E with corrupted context and trap frames: go live, not post-mortem
+
+A `0x7E` bugcheck whose context record and trap frame read as garbage — `.cxr` gives `eip=0`,
+`cs` holds half of the fault address, every dump of the same bug differs in module bases — means
+the bugcheck thread's kernel stack was already destroyed before the context was captured. No
+amount of dump archaeology recovers the chain. Attach a live debugger and let the machine
+bugcheck under it:
+
+1. **Arm an execution breakpoint on the crash address.** Translate the dump EIP to an RVA; it
+   is usually deterministic across boots even when bases move. If it lands in a non-executable
+   data page (an NX violation is why the context is shredded), `ba e1 <address>` stops the bogus
+   transfer **before** it executes, with a clean stack. `k` then names the caller.
+2. **Bisect a known call sequence with auto-continue breakpoints.** When the crash sits between
+   two of your own call sites, script per-site breakpoints from a file
+   (`bp <addr> ".printf \"<TAG>\\n\"; gc"`) and re-run the scenario; the last tag printed
+   before the bugcheck bounds the failure. One site per line in a script file; `$<script.txt`
+   in kd runs it.
+3. **Read the raw stack, not just `k`.** When the EBP chain is shredded, `k` shows fiction.
+   `dps @esp L100` still shows return addresses into the real modules that were on the stack.
+4. **Discriminate real pointers from debris by running the same scenario twice.** A garbage
+   value that reappears at the same offset in a different boot with different base addresses is
+   deterministic state worth identifying; a value that only exists in dumps (written after the
+   corruption, e.g. a `UNICODE_STRING` whose `Length` reads as pool junk) is a post-mortem
+   artefact, not the cause.
+5. **Verify calling conventions by epilogue, not by trust.** On x86, count stack slots: a
+   `UINT64` argument takes two. `ret 8` for a 2-parameter dispatch, `ret 0x20` for a WFP classify
+   with one `UINT64` slot. A mismatch imbalances the worker thread's stack and produces exactly
+   this shredded-context signature, one call later.
+6. **Hardware breakpoints are four per processor — and `ba e1` uses one.** A mixed set of one
+   execute plus three write watchpoints fits; a fifth `ba w4` fails with "Too many data
+   breakpoints" and kd may abort the resume with `WaitForEvent failed`.
 
 ## Safety, IRQL, and cleanup checklist
 
