@@ -237,6 +237,7 @@ exact commands and expected errors are in `wk-driver-build-deploy`.
 | Hang, no bugcheck | deadlock, blocked unload, DPC/IRQL inversion | `wk-crash-dump-analysis`, `wk-synchronization` |
 | IOCTL returns garbage | wrong buffer method, size mismatch, missing probe | `wk-ioctl-design`, `wk-irp-buffering` |
 | Filter does not see operations | altitude, instance attachment, layer/weight | `wk-minifilter-basics`, `wk-wfp-basics` |
+| Callout driver bugchecks at unload inside fwpkclnt or msrpc | teardown order, or the Win7 x86 fwpkclnt unregister defect | `wk-wfp-callout-teardown` |
 | Verifier bugcheck 0xC4 | read the subcode and parameters, then `!verifier 0x80` | `wk-driver-verifier` |
 | Machine boot-loops after install | Safe Mode, last known good, offline registry, VM snapshot | `wk-driver-build-deploy` |
 
