@@ -80,6 +80,7 @@ The skills cover the full lifecycle of writing a Windows driver:
 
 | Skill | Description |
 | --- | --- |
+| [`wk-minifilter-basics`](./wk-minifilter-basics) | Filter Manager model: registration, altitudes, pre/post callbacks, name queries, communication ports |
 | [`wk-process-notifications`](./wk-process-notifications) | Process and thread creation notifications |
 | [`wk-object-callbacks`](./wk-object-callbacks) | Object handle callbacks (`ObRegisterCallbacks`) |
 | [`wk-registry-programming`](./wk-registry-programming) | Reading and writing the registry from kernel mode |
